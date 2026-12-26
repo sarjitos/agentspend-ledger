@@ -1,0 +1,1 @@
+{"description":"Budget guardrails and tamper-evident receipt ledger for autonomous AI agents","license":"MIT","name":"agentspend-ledger","scripts":{"test":"node --test \"tests/*.test.mjs\""},"type":"module","version":"1.0.0"}

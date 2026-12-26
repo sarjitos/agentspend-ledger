@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentSpend Ledger — budget guardrails for AI agents</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:880px;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#111}
+  h1{font-size:1.6rem} .sub{color:#555}
+  .card{border:1px solid #ddd;border-radius:12px;padding:1rem;margin:1rem 0}
+  label{display:block;font-size:.85rem;color:#444;margin-top:.6rem}
+  input,select{width:100%;padding:.5rem;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}
+  button{margin-top:1rem;padding:.6rem 1.2rem;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer}
+  button.secondary{background:#eee;color:#111}
+  table{width:100%;border-collapse:collapse;font-size:.85rem}
+  td,th{border-bottom:1px solid #eee;padding:.4rem;text-align:left;word-break:break-all}
+  .approved{color:#0a7d2c;font-weight:600}.denied{color:#b00020;font-weight:600}.needs_approval{color:#b26a00;font-weight:600}
+  code{background:#f4f4f4;padding:.1rem .3rem;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>AgentSpend Ledger</h1>
+<p class="sub">Budget guardrails for autonomous AI agents. Every spend request is checked against a policy
+(per-agent daily cap, per-transaction cap, merchant/category allowlists, human-approval threshold, kill switch)
+and written to a hash-chained receipt ledger that anyone can re-verify offline — and anchor on permanent storage.</p>
+
+<div class="card">
+  <strong>Demo policy</strong>
+  <ul>
+    <li><code>research-agent</code>: $50/day, $20/tx, approval above $10, merchants: gpu-market, data-api</li>
+    <li><code>trading-agent</code>: $200/day, $100/tx, approval above $75, merchants: exchange</li>
+  </ul>
+  <label><input type="checkbox" id="kill" style="width:auto"> Kill switch (deny everything)</label>
+</div>
+
+<div class="card">
+  <label>Agent
+    <select id="agent"><option>research-agent</option><option>trading-agent</option><option>ghost-agent</option></select>
+  </label>
+  <label>Merchant <input id="merchant" value="gpu-market"></label>
+  <label>Category <input id="category" value="compute"></label>
+  <label>Amount (USD) <input id="amount" type="number" value="5" min="0" step="0.01"></label>
+  <button id="spend">Request spend</button>
+  <button id="verify" class="secondary">Verify chain</button>
+  <button id="export" class="secondary">Export bundle (JSON)</button>
+  <p id="status"></p>
+</div>
+
+<div class="card">
+  <strong>Receipt ledger</strong>
+  <table><thead><tr><th>#</th><th>Agent</th><th>Merchant</th><th>Amount</th><th>Decision</th><th>Reason</th><th>Hash</th></tr></thead>
+  <tbody id="rows"></tbody></table>
+</div>
+
+<script type="module">
+import { createPolicy, evaluateSpend } from "./src/policy.js";
+import { appendReceipt, verifyChain, exportBundle } from "./src/ledger.js";
+
+const policy = createPolicy({ agents: {
+  "research-agent": { enabled:true, dailyCap:50, perTxCap:20, approvalAbove:10,
+    merchants:["gpu-market","data-api"], categories:["compute","data"] },
+  "trading-agent": { enabled:true, dailyCap:200, perTxCap:100, approvalAbove:75,
+    merchants:["exchange"], categories:["trading"] },
+}});
+const receipts = [];
+const $ = (id) => document.getElementById(id);
+
+$("spend").onclick = async () => {
+  policy.killSwitch = $("kill").checked;
+  const request = {
+    agentId: $("agent").value, merchant: $("merchant").value.trim(),
+    category: $("category").value.trim(), amount: Number($("amount").value),
+    day: new Date().toISOString().slice(0,10),
+  };
+  const verdict = evaluateSpend(policy, receipts, request);
+  const receipt = await appendReceipt(receipts, { ...request, decision: verdict.decision, reason: verdict.reason });
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${receipt.seq}</td><td>${receipt.agentId}</td><td>${receipt.merchant}</td>` +
+    `<td>$${receipt.amount}</td><td class="${receipt.decision}">${receipt.decision}</td>` +
+    `<td>${receipt.reason}</td><td><code>${receipt.hash.slice(0,12)}…</code></td>`;
+  $("rows").appendChild(tr);
+  $("status").textContent = `Decision: ${verdict.decision} (${verdict.reason}). Remaining today: $${verdict.remainingToday}.`;
+};
+$("verify").onclick = async () => {
+  const v = await verifyChain(receipts);
+  $("status").textContent = v.ok
+    ? `Chain OK: ${v.count} receipts, head ${v.head.slice(0,16)}…`
+    : `Chain BROKEN at receipt ${v.at}: ${v.error}`;
+};
+$("export").onclick = () => {
+  const bundle = exportBundle(receipts, new Date().toISOString());
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], {type:"application/json"}));
+  a.download = "agentspend-bundle.json"; a.click(); URL.revokeObjectURL(a.href);
+};
+</script>
+</body>
+</html>
